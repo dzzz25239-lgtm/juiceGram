@@ -74,6 +74,29 @@ class MessagesApp(App[None]):
         yield MessageView()
 
 
+class MainHarness(App[None]):
+    def on_mount(self) -> None:
+        from juicegram.ui.main import MainScreen
+
+        self.push_screen(MainScreen())
+
+
+@pytest.mark.asyncio
+async def test_main_screen_layout(monkeypatch) -> None:
+    from juicegram.ui.main import MainScreen
+
+    # Без сети: не подключаемся к Telegram, только проверяем вёрстку.
+    monkeypatch.setattr(MainScreen, "init", lambda self: None)
+
+    app = MainHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.3)
+        screen = app.screen
+        assert screen.query_one("#chats")
+        assert screen.query_one(MessageView)
+        assert screen.query_one("#compose", Input)
+
+
 @pytest.mark.asyncio
 async def test_message_view_shows_inline_buttons() -> None:
     app = MessagesApp()
