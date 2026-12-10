@@ -23,6 +23,7 @@
    ```bash
    unzip juicegram-linux-x86_64.zip
    chmod +x juicegram
+   ./juicegram --version   # быстрая проверка, что файл рабочий
    ./juicegram
    ```
 
