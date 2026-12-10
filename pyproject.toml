@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 dependencies = [
     "textual>=8.0,<9",
     "telethon>=1.36,<2",
+    "qrcode>=7.4,<9",
 ]
 
 [project.optional-dependencies]

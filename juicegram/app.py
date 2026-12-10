@@ -9,7 +9,7 @@ from textual.app import App
 from . import __version__
 from .config import load_config
 from .telegram import TelegramService
-from .ui import LoginScreen, MainScreen, SetupScreen
+from .ui import LoginScreen, MainScreen, QrScreen, SetupScreen
 
 
 class JuiceGramApp(App[None]):
@@ -42,6 +42,9 @@ class JuiceGramApp(App[None]):
 
     def show_login(self) -> None:
         self.switch_screen(LoginScreen())
+
+    def show_qr(self) -> None:
+        self.switch_screen(QrScreen())
 
     def show_main(self) -> None:
         self.switch_screen(MainScreen())

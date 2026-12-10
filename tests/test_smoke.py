@@ -10,9 +10,9 @@ def test_app_imports() -> None:
 
 
 def test_screens_import() -> None:
-    from juicegram.ui import LoginScreen, MainScreen, MessageView, SetupScreen
+    from juicegram.ui import LoginScreen, MainScreen, MessageView, QrScreen, SetupScreen
 
-    assert {LoginScreen, MainScreen, MessageView, SetupScreen}
+    assert {LoginScreen, MainScreen, MessageView, QrScreen, SetupScreen}
 
 
 def test_telegram_service_import() -> None:

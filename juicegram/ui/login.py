@@ -22,13 +22,30 @@ class LoginScreen(Screen[None]):
             yield Label("Пароль двухфакторной защиты (если включён)", classes="field")
             yield Input(placeholder="пароль 2FA", password=True, id="password", disabled=True)
             with Horizontal(classes="buttons"):
+                yield Button("Получить код", id="resend")
                 yield Button("Войти", id="sign-in", variant="primary")
-                yield Button("Отправить код ещё раз", id="resend")
+                yield Button("Войти по QR-коду", id="qr-login")
             yield Static("", id="error", classes="error")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.request_code()
+        self.resume_session()
+
+    @work(exclusive=True)
+    async def resume_session(self) -> None:
+        """Если сессия уже есть — сразу в чаты, иначе просто ждём ввода."""
+        service = self.app.service
+        try:
+            if await service.is_authorized():
+                self.app.show_main()
+                return
+        except Exception as exc:  # noqa: BLE001
+            self.set_error(describe_error(exc))
+            return
+        self.set_status(
+            "Нажмите «Получить код», чтобы войти по коду из Telegram, "
+            "или «Войти по QR-коду» и отсканируйте код телефоном."
+        )
 
     # ------------------------------------------------------------------ код
 
@@ -98,8 +115,10 @@ class LoginScreen(Screen[None]):
         if event.button.id == "sign-in":
             self.sign_in()
         elif event.button.id == "resend":
-            self.set_status("Запрашиваю новый код…")
+            self.set_status("Запрашиваю код…")
             self.request_code()
+        elif event.button.id == "qr-login":
+            self.app.show_qr()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.sign_in()

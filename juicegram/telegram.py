@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -115,6 +116,29 @@ class TelegramService:
     async def sign_in_password(self, password: str) -> None:
         client = await self.connect()
         await client.sign_in(password=password)
+
+    # ------------------------------------------------------------ вход по QR
+
+    async def qr_login(self) -> Any:
+        """Создаёт новый QR-код для входа (Telethon QRLogin)."""
+        client = await self.connect()
+        return await client.qr_login()
+
+    def qr_url(self, qr: Any) -> str:
+        return getattr(qr, "url", "") or ""
+
+    async def wait_qr(self, qr: Any, timeout: float = 20.0) -> str:
+        """Ждёт сканирования: "ok", "timeout" (код устарел) или "password" (2FA)."""
+        try:
+            await qr.wait(timeout=timeout)
+            return "ok"
+        except asyncio.TimeoutError:
+            return "timeout"
+        except SessionPasswordNeededError:
+            return "password"
+
+    async def recreate_qr(self, qr: Any) -> None:
+        await qr.recreate()
 
     async def close(self) -> None:
         if self.client is not None:
