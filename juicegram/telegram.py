@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -132,7 +131,7 @@ class TelegramService:
         try:
             await qr.wait(timeout=timeout)
             return "ok"
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return "timeout"
         except SessionPasswordNeededError:
             return "password"
