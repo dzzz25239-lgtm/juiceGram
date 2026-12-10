@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sys
+
 from textual.app import App
 
+from . import __version__
 from .config import load_config
 from .telegram import TelegramService
 from .ui import LoginScreen, MainScreen, SetupScreen
@@ -45,6 +48,10 @@ class JuiceGramApp(App[None]):
 
 
 def main() -> None:
+    """Запуск приложения. `juicegram --version` печатает версию и выходит."""
+    if "--version" in sys.argv or "-V" in sys.argv:
+        print(f"juiceGram {__version__}")
+        return
     JuiceGramApp().run()
 
 

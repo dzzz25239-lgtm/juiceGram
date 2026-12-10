@@ -75,6 +75,7 @@ jobs:
         run: |
           file dist/juicegram
           test -x dist/juicegram
+          ./dist/juicegram --version
 
       - name: Загрузить artifact
         uses: actions/upload-artifact@v4

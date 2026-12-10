@@ -22,3 +22,13 @@ def test_telegram_service_import() -> None:
     assert info.is_empty
     assert TelegramService is not None
     assert ChatInfo(id=1, title="x").unread == 0
+
+
+def test_version_flag(capsys, monkeypatch) -> None:
+    import sys
+
+    from juicegram.app import main
+
+    monkeypatch.setattr(sys, "argv", ["juicegram", "--version"])
+    main()
+    assert "juiceGram" in capsys.readouterr().out
