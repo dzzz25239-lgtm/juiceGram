@@ -61,7 +61,11 @@ class QrScreen(Screen[None]):
                         classes="hint",
                     )
                     yield Label("", id="qr-status", classes="status")
-                    yield Label("Пароль 2FA (если включён)", id="qr-password-label", classes="field")
+                    yield Label(
+                        "Пароль 2FA (если включён)",
+                        id="qr-password-label",
+                        classes="field",
+                    )
                     yield Input(
                         placeholder="пароль 2FA",
                         password=True,
