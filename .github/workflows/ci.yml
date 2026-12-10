@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Линтер и тесты
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Проверка стиля (ruff)
+        run: ruff check .
+
+      - name: Тесты (pytest)
+        run: pytest -q
+
+  build:
+    name: Сборка бинарника (${{ matrix.arch }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+            artifact: juicegram-linux-x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+            artifact: juicegram-linux-aarch64
+    continue-on-error: ${{ matrix.arch == 'aarch64' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Установка зависимостей
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[build]"
+
+      - name: Сборка через PyInstaller
+        run: |
+          pyinstaller --noconfirm --clean --onefile \
+            --name juicegram \
+            --collect-submodules telethon \
+            --collect-data textual \
+            launcher.py
+
+      - name: Проверка результата
+        run: |
+          file dist/juicegram
+          test -x dist/juicegram
+
+      - name: Загрузить artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/juicegram
+          if-no-files-found: error
+
+  release:
+    name: Релиз (только для тегов v*)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать собранные бинарники
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Переименовать файлы по архитектурам
+        run: |
+          mkdir -p release
+          for dir in dist/*/; do
+            name=$(basename "$dir")
+            cp "$dir/juicegram" "release/$name"
+            chmod +x "release/$name"
+          done
+          ls -lh release
+
+      - name: Опубликовать GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
