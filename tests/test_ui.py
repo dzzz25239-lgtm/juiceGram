@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Input, ListView, Static
 
 from juicegram.app import JuiceGramApp
 from juicegram.config import load_config
@@ -92,7 +92,7 @@ async def test_main_screen_layout(monkeypatch) -> None:
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause(0.3)
         screen = app.screen
-        assert screen.query_one("#chats")
+        assert screen.query_one("#chats", ListView)
         assert screen.query_one(MessageView)
         assert screen.query_one("#compose", Input)
 
