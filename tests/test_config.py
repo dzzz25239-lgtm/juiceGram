@@ -10,6 +10,7 @@ import pytest
 from juicegram.config import (
     Config,
     config_dir,
+    config_path,
     load_config,
     normalize_phone,
     parse_api_id,
