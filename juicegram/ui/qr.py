@@ -14,7 +14,7 @@ from textual.widgets import Button, Footer, Header, Input, Label, Static
 from ..telegram import describe_error
 
 
-def render_qr(data: str, border: int = 2) -> str:
+def render_qr(data: str, border: int = 4) -> str:
     """Рисует QR-код символами для терминала (два модуля в одной строке)."""
     box = qrcode.QRCode(
         border=border,

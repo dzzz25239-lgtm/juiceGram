@@ -91,4 +91,5 @@ class SetupScreen(Screen[None]):
             return
 
         self.app.reload_config()
-        self.app.show_login()
+        # Сразу показываем QR-код: отсканировать телефоном проще всего.
+        self.app.show_qr()
