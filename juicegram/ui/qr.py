@@ -90,7 +90,11 @@ class QrScreen(Screen[None]):
         service = self.app.service
         self.update_code()
         while self.is_attached:
-            result = await service.wait_qr(self._qr, timeout=20)
+            try:
+                result = await service.wait_qr(self._qr, timeout=20)
+            except Exception as exc:  # noqa: BLE001
+                self.set_error(describe_error(exc))
+                return
             if not self.is_attached:
                 return
             if result == "ok":
