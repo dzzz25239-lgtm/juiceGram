@@ -76,6 +76,15 @@ jobs:
           test -x dist/juicegram
           ./dist/juicegram --version
 
+      # Старые ноутбуки (например Celeron без AVX) не переваривают бинарники,
+      # собранные с AVX-инструкциями. qemu64 как раз такой процессор.
+      - name: Проверка на процессоре без AVX
+        if: matrix.arch == 'x86_64'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user-static
+          qemu-x86_64 -cpu qemu64 ./dist/juicegram --version
+
       - name: Загрузить artifact
         uses: actions/upload-artifact@v4
         with:
