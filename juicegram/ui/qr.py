@@ -7,7 +7,7 @@ from typing import Any
 import qrcode
 from textual import work
 from textual.app import ComposeResult
-from textual.containers import Horizontal, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
@@ -51,20 +51,27 @@ class QrScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         yield Header()
         with VerticalScroll(id="qr"):
-            yield Label("Вход по QR-коду", classes="title")
-            yield Label(
-                "Telegram на телефоне → Настройки → Устройства → "
-                "Подключить устройство. Наведите камеру на код ниже.",
-                classes="hint",
-            )
-            yield Static("Готовлю код…", id="qr-code", classes="qr", markup=False)
-            yield Label("", id="qr-status", classes="status")
-            yield Label("Пароль двухфакторной защиты", id="qr-password-label", classes="field")
-            yield Input(placeholder="пароль 2FA", password=True, id="qr-password", disabled=True)
-            with Horizontal(classes="buttons"):
-                yield Button("Обновить код", id="qr-refresh")
-                yield Button("Войти по коду из Telegram", id="qr-use-code")
-            yield Static("", id="qr-error", classes="error")
+            with Horizontal(id="qr-body"):
+                yield Static("Готовлю код…", id="qr-code", classes="qr", markup=False)
+                with Vertical(id="qr-side"):
+                    yield Label("Вход по QR-коду", classes="title")
+                    yield Label(
+                        "Telegram на телефоне → Настройки → Устройства → "
+                        "Подключить устройство.",
+                        classes="hint",
+                    )
+                    yield Label("", id="qr-status", classes="status")
+                    yield Label("Пароль 2FA (если включён)", id="qr-password-label", classes="field")
+                    yield Input(
+                        placeholder="пароль 2FA",
+                        password=True,
+                        id="qr-password",
+                        disabled=True,
+                    )
+                    with Horizontal(classes="buttons"):
+                        yield Button("Обновить код", id="qr-refresh")
+                        yield Button("Код из Telegram", id="qr-use-code")
+                    yield Static("", id="qr-error", classes="error")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -150,6 +157,8 @@ class QrScreen(Screen[None]):
 
     def set_error(self, text: str) -> None:
         self.query_one("#qr-error", Static).update(text)
+        if self.is_attached:
+            self.query_one("#qr", VerticalScroll).scroll_end()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "qr-refresh":
