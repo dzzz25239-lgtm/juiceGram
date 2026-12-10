@@ -1,0 +1,52 @@
+"""Точка входа juiceGram: приложение Textual и переключение экранов."""
+
+from __future__ import annotations
+
+from textual.app import App
+
+from .config import load_config
+from .telegram import TelegramService
+from .ui import LoginScreen, MainScreen, SetupScreen
+
+
+class JuiceGramApp(App[None]):
+    CSS_PATH = "app.tcss"
+    TITLE = "juiceGram"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cfg = load_config()
+        self.service = TelegramService(self.cfg)
+
+    def on_mount(self) -> None:
+        if self.cfg.is_complete():
+            self.push_screen(LoginScreen())
+        else:
+            self.push_screen(SetupScreen())
+
+    async def on_unmount(self) -> None:
+        try:
+            await self.service.close()
+        except Exception:  # noqa: BLE001 - при выходе ошибка уже не важна
+            pass
+
+    # --------------------------------------------------- переключение экранов
+
+    def reload_config(self) -> None:
+        """Перечитывает конфиг и создаёт новый клиент Telegram."""
+        self.cfg = load_config()
+        self.service = TelegramService(self.cfg)
+
+    def show_login(self) -> None:
+        self.switch_screen(LoginScreen())
+
+    def show_main(self) -> None:
+        self.switch_screen(MainScreen())
+
+
+def main() -> None:
+    JuiceGramApp().run()
+
+
+if __name__ == "__main__":
+    main()

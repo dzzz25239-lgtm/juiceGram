@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "juicegram"
+version = "0.1.0"
+description = "Лёгкий терминальный клиент Telegram для Linux"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "textual>=8.0,<9",
+    "telethon>=1.36,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+build = [
+    "pyinstaller>=6.6",
+]
+
+[project.scripts]
+juicegram = "juicegram.app:main"
+
+[tool.setuptools.packages.find]
+include = ["juicegram*"]
+
+[tool.setuptools.package-data]
+juicegram = ["*.tcss"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

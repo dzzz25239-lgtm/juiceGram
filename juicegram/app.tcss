@@ -1,0 +1,120 @@
+/* Оформление juiceGram. Мышь и клавиатура работают везде. */
+
+Screen {
+    background: $background;
+}
+
+#setup,
+#login {
+    width: 78;
+    max-width: 95%;
+    height: auto;
+    max-height: 90%;
+    margin: 2 auto;
+    padding: 1 2;
+    border: round $primary;
+    background: $surface;
+}
+
+.title {
+    text-style: bold;
+    color: $text;
+    margin-bottom: 1;
+}
+
+.hint {
+    color: $text-muted;
+    margin-bottom: 1;
+}
+
+.field {
+    color: $text-muted;
+    margin-top: 1;
+}
+
+.error {
+    color: $error;
+    height: auto;
+    margin-top: 1;
+}
+
+.status {
+    color: $text;
+    height: auto;
+}
+
+Input {
+    margin-bottom: 1;
+}
+
+.buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+.buttons Button {
+    margin-right: 1;
+}
+
+/* --------------------------------------------------- главный экран ------- */
+
+#main-body {
+    height: 1fr;
+}
+
+#chats {
+    width: 34;
+    height: 1fr;
+    border: round $primary;
+    margin-right: 1;
+    background: $surface;
+}
+
+#chats ListItem {
+    padding: 0 1;
+}
+
+#dialog-pane {
+    width: 1fr;
+    height: 1fr;
+}
+
+#messages {
+    height: 1fr;
+    border: round $primary;
+    padding: 0 1;
+    background: $surface;
+}
+
+#compose {
+    margin-top: 0;
+    dock: bottom;
+}
+
+/* ------------------------------------------------------ сообщения -------- */
+
+.block {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.msg {
+    height: auto;
+    padding: 0 1;
+    background: $panel;
+}
+
+.msg.out {
+    background: $boost;
+}
+
+.kb {
+    height: auto;
+    margin-top: 1;
+}
+
+.inline-btn {
+    height: 1;
+    min-width: 10;
+    margin: 0 1 0 0;
+}

@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Сборка
+build/
+dist/
+*.spec
+
+# Секреты и локальные данные juiceGram (никогда не коммитим)
+*.session
+*.session-journal
+config.toml
+.env
+.env.*
