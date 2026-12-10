@@ -81,7 +81,18 @@ class TelegramService:
             parse_mode=None,
         )
         await self.client.connect()
+        self._protect_session_file()
         return self.client
+
+    @staticmethod
+    def _protect_session_file() -> None:
+        """Файл сессии — это ключ доступа к аккаунту, прячем его от чужих глаз."""
+        for suffix in ("", "-journal"):
+            path = session_path().with_name(session_path().name + suffix)
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass
 
     async def is_authorized(self) -> bool:
         client = await self.connect()

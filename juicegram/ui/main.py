@@ -179,7 +179,13 @@ class MainScreen(Screen[None]):
     # ---------------------------------------------------------------- команды
 
     def action_reload_chats(self) -> None:
-        self.run_worker(self.reload_chats())
+        self.run_worker(self._reload_chats_safe())
+
+    async def _reload_chats_safe(self) -> None:
+        try:
+            await self.reload_chats()
+        except Exception as exc:  # noqa: BLE001
+            self.notify(describe_error(exc), severity="error", timeout=8)
 
     def action_focus_chats(self) -> None:
         self.query_one("#chats", ListView).focus()
