@@ -68,6 +68,7 @@ jobs:
             --name juicegram \
             --collect-submodules telethon \
             --collect-data textual \
+            --add-data "juicegram/app.tcss:juicegram" \
             launcher.py
 
       - name: Проверка результата
@@ -84,6 +85,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-user-static
           qemu-x86_64 -cpu qemu64 ./dist/juicegram --version
+
+      # Полноценный запуск TUI в псевдо-терминале: ловит отсутствующие
+      # файлы оформления и другие ошибки, которые не видит --version.
+      - name: Проверка запуска интерфейса
+        if: matrix.arch == 'x86_64'
+        run: |
+          export JUICEGRAM_CONFIG_DIR="$(mktemp -d)"
+          timeout 20 script -qec "./dist/juicegram" /tmp/ui.log || true
+          if grep -q "Traceback" /tmp/ui.log; then
+            sed -e 's/\x1b\[[0-9;?]*[a-zA-Z]//g' /tmp/ui.log
+            exit 1
+          fi
+          grep -q "api_id" /tmp/ui.log
 
       - name: Загрузить artifact
         uses: actions/upload-artifact@v4
