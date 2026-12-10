@@ -123,18 +123,19 @@ jobs:
         with:
           path: dist
 
-      - name: Переименовать файлы по архитектурам
+      - name: Упаковать бинарники в zip
         run: |
           mkdir -p release
           for dir in dist/*/; do
             name=$(basename "$dir")
-            cp "$dir/juicegram" "release/$name"
-            chmod +x "release/$name"
+            cp "$dir/juicegram" release/juicegram
+            chmod +x release/juicegram
+            (cd release && zip -q "${name}.zip" juicegram && rm juicegram)
           done
           ls -lh release
 
       - name: Опубликовать GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release/*
+          files: release/*.zip
           generate_release_notes: true
