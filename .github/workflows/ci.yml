@@ -79,12 +79,18 @@ jobs:
 
       # Старые ноутбуки (например Celeron без AVX) не переваривают бинарники,
       # собранные с AVX-инструкциями. qemu64 как раз такой процессор.
+      # Шаг необязательный: если qemu нет, просто пропускаем.
       - name: Проверка на процессоре без AVX
         if: matrix.arch == 'x86_64'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-user-static
-          qemu-x86_64 -cpu qemu64 ./dist/juicegram --version
+          QEMU="$(command -v qemu-x86_64 || command -v qemu-x86_64-static || true)"
+          if [ -n "$QEMU" ]; then
+            "$QEMU" -cpu qemu64 ./dist/juicegram --version
+          else
+            echo "qemu не найден — проверка пропущена"
+          fi
 
       # Полноценный запуск TUI в псевдо-терминале: ловит отсутствующие
       # файлы оформления и другие ошибки, которые не видит --version.
