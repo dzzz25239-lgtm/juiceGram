@@ -71,18 +71,21 @@ class TelegramService:
             raise RuntimeError("В конфиге нет api_id, api_hash или номера телефона")
 
         session_path().parent.mkdir(parents=True, exist_ok=True)
-        self.client = TelegramClient(
+        self.client = self._make_client()
+        await self.client.connect()
+        self._protect_session_file()
+        return self.client
+
+    def _make_client(self) -> TelegramClient:
+        """Создаёт клиента Telethon. Отдельно от connect — чтобы это тестировать."""
+        return TelegramClient(
             str(session_path()),
             int(self.config.api_id or 0),
             self.config.api_hash,
             device_model="juiceGram",
             system_version="Linux",
             app_version=__version__,
-            parse_mode=None,
         )
-        await self.client.connect()
-        self._protect_session_file()
-        return self.client
 
     @staticmethod
     def _protect_session_file() -> None:
@@ -126,7 +129,7 @@ class TelegramService:
     def qr_url(self, qr: Any) -> str:
         return getattr(qr, "url", "") or ""
 
-    async def wait_qr(self, qr: Any, timeout: float = 20.0) -> str:
+    async def wait_qr(self, qr: Any, timeout: float | None = None) -> str:
         """Ждёт сканирования: "ok", "timeout" (код устарел) или "password" (2FA)."""
         try:
             await qr.wait(timeout=timeout)
