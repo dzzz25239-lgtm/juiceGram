@@ -20,7 +20,7 @@
 
    ```bash
    chmod +x juicegram
-   ./juicegram --version   # быстрая проверка: должно быть «juiceGram 0.2.0»
+   ./juicegram --version   # быстрая проверка: должно быть «juiceGram 0.2.1»
    ./juicegram
    ```
 
@@ -126,8 +126,8 @@ juicegram
 ## Сборка релиза
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 Workflow `CI` соберёт бинарники под Linux x86_64 и aarch64 и приложит их
