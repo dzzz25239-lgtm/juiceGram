@@ -118,6 +118,8 @@ jobs:
     needs: [build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Скачать собранные бинарники
         uses: actions/download-artifact@v4
         with:
@@ -129,8 +131,10 @@ jobs:
           for dir in dist/*/; do
             name=$(basename "$dir")
             cp "$dir/juicegram" release/juicegram
-            chmod +x release/juicegram
-            (cd release && zip -q "${name}.zip" juicegram && rm juicegram)
+            cp scripts/jgram-update release/jgram-update
+            chmod +x release/juicegram release/jgram-update
+            (cd release && zip -q "${name}.zip" juicegram jgram-update \
+              && rm juicegram jgram-update)
           done
           ls -lh release
 

@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Обновление juiceGram до последней версии с GitHub.
+# Использование: jgram-update
+set -euo pipefail
+
+REPO="dzzz25239-lgtm/juiceGram"
+BIN="${JGRAM_BIN:-$HOME/.local/bin/jgram}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+case "$(uname -m)" in
+    x86_64 | amd64) ASSET="juicegram-linux-x86_64.zip" ;;
+    aarch64 | arm64) ASSET="juicegram-linux-aarch64.zip" ;;
+    *)
+        echo "Архитектура $(uname -m) не поддерживается" >&2
+        exit 1
+        ;;
+esac
+
+# В терминале показываем полосу прогресса, в скриптах — только ошибки.
+if [ -t 2 ]; then
+    PROGRESS=(--progress-bar)
+else
+    PROGRESS=(--silent --show-error)
+fi
+
+CURRENT="$("$BIN" --version 2>/dev/null || true)"
+echo "▸ Сейчас установлено: ${CURRENT:-juiceGram (не найден)}"
+echo "▸ Проверяю последнюю версию на GitHub…"
+
+LATEST_TAG="$(curl -fsS --retry 3 --retry-delay 2 --retry-all-errors --max-time 20 \
+    "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
+    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)" || true
+
+if [ -n "$LATEST_TAG" ] && [ "$CURRENT" = "juiceGram ${LATEST_TAG#v}" ]; then
+    echo "✓ У вас уже последняя версия. Обновление не нужно."
+    exit 0
+fi
+
+if [ -n "$LATEST_TAG" ]; then
+    echo "▸ Новая версия: ${LATEST_TAG}"
+fi
+echo "▸ Скачиваю $ASSET…"
+if ! curl -fL --retry 5 --retry-delay 3 --retry-all-errors \
+    --connect-timeout 20 "${PROGRESS[@]}" \
+    -o "$TMP/$ASSET" \
+    "https://github.com/$REPO/releases/latest/download/$ASSET"; then
+    if command -v gh >/dev/null 2>&1; then
+        echo "▸ Обычная загрузка не удалась, пробую через GitHub CLI…"
+        gh release download --repo "$REPO" --pattern "$ASSET" --dir "$TMP" --clobber
+    else
+        echo "Не удалось скачать обновление. Проверьте интернет и запустите" >&2
+        echo "команду ещё раз: jgram-update" >&2
+        exit 1
+    fi
+fi
+
+echo "▸ Распаковываю…"
+if command -v unzip >/dev/null 2>&1; then
+    unzip -oq "$TMP/$ASSET" -d "$TMP"
+else
+    python3 - "$TMP/$ASSET" "$TMP" <<'PY'
+import sys
+import zipfile
+
+zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])
+PY
+fi
+chmod +x "$TMP/juicegram"
+
+echo "▸ Проверяю новый файл…"
+if ! "$TMP/juicegram" --version; then
+    echo "Новый файл не запускается — оставляю старую версию." >&2
+    exit 1
+fi
+
+echo "▸ Устанавливаю в $BIN…"
+mkdir -p "$(dirname "$BIN")"
+install -m 755 "$TMP/juicegram" "$BIN"
+
+# В новых версиях архива лежит и сама команда обновления — обновляем и её.
+if [ -f "$TMP/jgram-update" ]; then
+    install -m 755 "$TMP/jgram-update" "$(dirname "$BIN")/jgram-update"
+fi
+
+echo "✓ Готово: $("$BIN" --version)"
+echo "  Запуск: jgram"
