@@ -127,7 +127,9 @@ class MainScreen(Screen[None]):
             chat = self.chats[index]
         except (ValueError, IndexError):
             return
-        await self.open_chat(chat)
+        # Загрузка идёт в фоне: даже если Telegram отвечает медленно,
+        # интерфейс продолжает реагировать на клики и клавиши.
+        self.run_worker(self.open_chat(chat), group="open-chat", exclusive=True)
 
     async def open_chat(self, chat: ChatInfo) -> None:
         self.current_chat = chat.id
@@ -136,7 +138,11 @@ class MainScreen(Screen[None]):
         view = self.query_one(MessageView)
         view.border_title = escape(chat.title)
         await self._update_status()
+        if self.current_chat != chat.id:
+            return
         await self.reload_messages()
+        if self.current_chat != chat.id:
+            return
         self.query_one("#compose", Input).focus()
 
     async def _update_status(self) -> None:
@@ -146,43 +152,55 @@ class MainScreen(Screen[None]):
             status = await self.app.service.get_status(self.current_chat)
         except Exception:  # noqa: BLE001 - статус не критичен
             status = ""
+        if self.current_chat is None:
+            return
         title = escape(self.current_title)
         if status:
             title = f"{title} [dim]· {escape(status)}[/dim]"
         self.query_one(MessageView).border_title = title
 
     async def reload_messages(self) -> None:
-        if self.current_chat is None:
+        chat_id = self.current_chat
+        if chat_id is None:
             return
         service = self.app.service
         try:
-            messages = await service.get_messages(self.current_chat)
+            messages = await service.get_messages(chat_id)
         except Exception as exc:  # noqa: BLE001
             self.notify(describe_error(exc), severity="error", timeout=8)
+            return
+        if self.current_chat != chat_id:
             return
         await self.query_one(MessageView).show(messages)
 
     # -------------------------------------------------------------- отправка
 
     @on(Input.Submitted, "#compose")
-    async def send_message(self, event: Input.Submitted) -> None:
+    def send_message(self, event: Input.Submitted) -> None:
         text = event.value.strip()
         if not text or self.current_chat is None:
             return
         compose = self.query_one("#compose", Input)
         compose.value = ""
         reply_to = self.reply_to.id if self.reply_to is not None else None
+        self.run_worker(
+            self._send(self.current_chat, text, reply_to), group="send"
+        )
+
+    async def _send(self, chat_id: int, text: str, reply_to: int | None) -> None:
         try:
-            await self.app.service.send_message(
-                self.current_chat, text, reply_to=reply_to
-            )
+            await self.app.service.send_message(chat_id, text, reply_to=reply_to)
         except Exception as exc:  # noqa: BLE001
-            compose.value = text
+            compose = self.query_one("#compose", Input)
+            if not compose.value.strip():
+                compose.value = text
             self.notify(describe_error(exc), severity="error", timeout=8)
             return
-        self.cancel_reply()
-        await self.reload_messages()
-        compose.focus()
+        if self.reply_to is not None and self.reply_to.id == reply_to:
+            self.cancel_reply()
+        if self.current_chat == chat_id:
+            await self.reload_messages()
+            self.query_one("#compose", Input).focus()
 
     # --------------------------------------------------------------- ответы
 
@@ -208,7 +226,7 @@ class MainScreen(Screen[None]):
     # ---------------------------------------------------------- inline-кнопки
 
     @on(Button.Pressed)
-    async def button_pressed(self, event: Button.Pressed) -> None:
+    def button_pressed(self, event: Button.Pressed) -> None:
         button_id = event.button.id or ""
         if not button_id.startswith("cb_") or self.current_chat is None:
             return
@@ -216,15 +234,23 @@ class MainScreen(Screen[None]):
             _, message_id, row, col = button_id.split("_")
         except ValueError:
             return
+        self.run_worker(
+            self._click_button(
+                self.current_chat, int(message_id), int(row), int(col)
+            ),
+            group="buttons",
+        )
 
+    async def _click_button(
+        self, chat_id: int, message_id: int, row: int, col: int
+    ) -> None:
         self.notify("Нажимаю кнопку…", timeout=2)
         try:
-            await self.app.service.click_button(
-                self.current_chat, int(message_id), int(row), int(col)
-            )
+            await self.app.service.click_button(chat_id, message_id, row, col)
             # Даём боту немного времени обновить сообщение.
             await asyncio.sleep(0.7)
-            await self.reload_messages()
+            if self.current_chat == chat_id:
+                await self.reload_messages()
         except Exception as exc:  # noqa: BLE001
             self.notify(describe_error(exc), severity="error", timeout=8)
 
@@ -238,7 +264,9 @@ class MainScreen(Screen[None]):
         info = message.info
         if self.current_chat is not None and abs(info.chat_id) == abs(self.current_chat):
             await self.query_one(MessageView).append(info)
-            self.run_worker(self._update_status())
+            self.run_worker(
+                self._update_status(), group="status", exclusive=True
+            )
         else:
             self.notify(f"Новое сообщение от {info.sender or '…'}", timeout=4)
 
@@ -248,14 +276,18 @@ class MainScreen(Screen[None]):
     async def on_read_update(self, message: ReadUpdate) -> None:
         if self.current_chat is not None and abs(message.chat_id) == abs(self.current_chat):
             self.query_one(MessageView).mark_read(message.max_id)
-            self.run_worker(self._update_status())
+            self.run_worker(
+                self._update_status(), group="status", exclusive=True
+            )
 
     async def _on_status_update(self, chat_id: int) -> None:
         self.post_message(StatusUpdate(chat_id))
 
     async def on_status_update(self, message: StatusUpdate) -> None:
         if self.current_chat is not None and abs(message.chat_id) == abs(self.current_chat):
-            self.run_worker(self._update_status())
+            self.run_worker(
+                self._update_status(), group="status", exclusive=True
+            )
 
     # ---------------------------------------------------------------- команды
 

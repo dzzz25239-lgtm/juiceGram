@@ -238,3 +238,40 @@ async def test_reply_bar_shows_and_cancels(monkeypatch) -> None:
         assert screen.reply_to is None
         assert not screen.query_one("#reply-bar", Horizontal).display
 
+
+@pytest.mark.asyncio
+async def test_chat_selection_does_not_block_ui(monkeypatch) -> None:
+    import asyncio
+    import time
+
+    from textual.widgets import ListItem
+
+    from juicegram.telegram import ChatInfo
+    from juicegram.ui.main import MainScreen
+
+    monkeypatch.setattr(MainScreen, "init", lambda self: None)
+    started: list[int] = []
+
+    async def slow_open(self, chat: ChatInfo) -> None:
+        started.append(chat.id)
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(MainScreen, "open_chat", slow_open)
+
+    app = MainHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.3)
+        screen = app.screen
+        screen.chats = [ChatInfo(id=1, title="A")]
+        list_view = screen.query_one("#chats", ListView)
+        event = ListView.Selected(list_view, ListItem(id="chat_0"), 0)
+
+        started_at = time.monotonic()
+        await screen.chat_selected(event)
+        elapsed = time.monotonic() - started_at
+        assert elapsed < 0.5
+
+        await pilot.pause()
+        assert started == [1]
+
+

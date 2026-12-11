@@ -22,7 +22,7 @@
 
    ```bash
    chmod +x juicegram
-   ./juicegram --version   # быстрая проверка: должно быть «juiceGram 0.3.0»
+   ./juicegram --version   # быстрая проверка: должно быть «juiceGram 0.3.1»
    ./juicegram
    ```
 

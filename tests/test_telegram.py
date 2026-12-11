@@ -24,7 +24,9 @@ def test_client_accepts_our_arguments(config) -> None:
 
 
 def test_describe_error_is_readable() -> None:
-    assert describe_error(TimeoutError()) == "TimeoutError"
+    assert describe_error(TimeoutError()) == (
+        "Telegram не отвечает. Проверьте интернет и попробуйте ещё раз"
+    )
 
 
 def test_status_online_and_recent() -> None:
