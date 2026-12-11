@@ -32,7 +32,6 @@ from telethon.tl.types import (
 from . import __version__
 from .config import Config, session_path
 
-
 # Сколько ждём ответа Telegram, чтобы интерфейс не замирал навсегда.
 CONNECT_TIMEOUT = 45.0
 REQUEST_TIMEOUT = 30.0
