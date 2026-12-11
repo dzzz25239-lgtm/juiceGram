@@ -22,8 +22,10 @@ class JuiceGramApp(App[None]):
         self.service = TelegramService(self.cfg)
 
     def on_mount(self) -> None:
+        # Вход по QR-коду — самый простой путь; код из Telegram доступен
+        # кнопкой на экране QR.
         if self.cfg.is_complete():
-            self.push_screen(LoginScreen())
+            self.push_screen(QrScreen())
         else:
             self.push_screen(SetupScreen())
 
