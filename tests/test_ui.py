@@ -37,6 +37,17 @@ async def test_setup_screen_is_shown_on_first_run(config_dir) -> None:
 
 
 @pytest.mark.asyncio
+async def test_app_uses_normal_asyncio_tasks(config_dir) -> None:
+    """Eager-задачи Textual ломают Telethon: проверяем, что мы их отключили."""
+    import asyncio
+
+    app = JuiceGramApp()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause(0.2)
+        assert asyncio.get_running_loop().get_task_factory() is None
+
+
+@pytest.mark.asyncio
 async def test_setup_saves_config(config_dir, monkeypatch) -> None:
     monkeypatch.setattr(JuiceGramApp, "show_qr", lambda self: None)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 
 from textual.app import App
@@ -22,6 +23,11 @@ class JuiceGramApp(App[None]):
         self.service = TelegramService(self.cfg)
 
     def on_mount(self) -> None:
+        # Textual 8 включает «eager»-задачи ради скорости, но Telethon 1.46
+        # с ними ломается: его фоновые циклы отправки/приёма стартуют раньше,
+        # чем выставляется флаг подключения, и сразу завершаются, из-за чего
+        # клиент навсегда замирает на первом запросе. Возвращаем обычные задачи.
+        asyncio.get_running_loop().set_task_factory(None)
         # Вход по QR-коду — самый простой путь; код из Telegram доступен
         # кнопкой на экране QR.
         if self.cfg.is_complete():

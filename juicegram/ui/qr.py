@@ -87,9 +87,11 @@ class QrScreen(Screen[None]):
     async def start(self) -> None:
         service = self.app.service
         try:
+            self.set_status("Подключаюсь к Telegram…")
             if await service.is_authorized():
                 self.app.show_main()
                 return
+            self.set_status("Запрашиваю QR-код у Telegram…")
             self._qr = await service.qr_login()
         except Exception as exc:  # noqa: BLE001
             self.set_error(describe_error(exc))
