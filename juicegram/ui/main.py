@@ -10,10 +10,10 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.message import Message
 from textual.screen import Screen
-from textual.widgets import Button, Footer, Header, Input, Label, ListItem, ListView
+from textual.widgets import Button, Footer, Header, Input, Label, ListItem, ListView, Static
 
 from ..telegram import ChatInfo, MessageInfo, describe_error
-from .messages import MessageView
+from .messages import MessageView, shorten
 
 
 class IncomingMessage(Message):
@@ -22,6 +22,23 @@ class IncomingMessage(Message):
     def __init__(self, info: MessageInfo) -> None:
         super().__init__()
         self.info = info
+
+
+class ReadUpdate(Message):
+    """Собеседник прочитал наши сообщения."""
+
+    def __init__(self, chat_id: int, max_id: int) -> None:
+        super().__init__()
+        self.chat_id = chat_id
+        self.max_id = max_id
+
+
+class StatusUpdate(Message):
+    """У собеседника изменился статус «в сети / был(а)»."""
+
+    def __init__(self, chat_id: int) -> None:
+        super().__init__()
+        self.chat_id = chat_id
 
 
 class MainScreen(Screen[None]):
@@ -35,6 +52,8 @@ class MainScreen(Screen[None]):
         super().__init__(**kwargs)
         self.chats: list[ChatInfo] = []
         self.current_chat: int | None = None
+        self.current_title = ""
+        self.reply_to: MessageInfo | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -42,10 +61,14 @@ class MainScreen(Screen[None]):
             yield ListView(id="chats")
             with Vertical(id="dialog-pane"):
                 yield MessageView()
-                yield Input(
-                    placeholder="Сообщение… Enter — отправить",
-                    id="compose",
-                )
+                with Vertical(id="compose-area"):
+                    with Horizontal(id="reply-bar"):
+                        yield Static("", id="reply-text")
+                        yield Button("Отмена", id="reply-cancel")
+                    yield Input(
+                        placeholder="Сообщение… Enter — отправить",
+                        id="compose",
+                    )
         yield Footer()
 
     def on_mount(self) -> None:
@@ -61,6 +84,8 @@ class MainScreen(Screen[None]):
                 self.app.show_login()
                 return
             service.listen(self._on_telegram_update)
+            service.listen_reads(self._on_read_update)
+            service.listen_statuses(self._on_status_update)
             await self.reload_chats()
         except Exception as exc:  # noqa: BLE001
             self.notify(describe_error(exc), severity="error", timeout=8)
@@ -106,10 +131,25 @@ class MainScreen(Screen[None]):
 
     async def open_chat(self, chat: ChatInfo) -> None:
         self.current_chat = chat.id
+        self.current_title = chat.title
+        self.cancel_reply()
         view = self.query_one(MessageView)
         view.border_title = escape(chat.title)
+        await self._update_status()
         await self.reload_messages()
         self.query_one("#compose", Input).focus()
+
+    async def _update_status(self) -> None:
+        if self.current_chat is None:
+            return
+        try:
+            status = await self.app.service.get_status(self.current_chat)
+        except Exception:  # noqa: BLE001 - статус не критичен
+            status = ""
+        title = escape(self.current_title)
+        if status:
+            title = f"{title} [dim]· {escape(status)}[/dim]"
+        self.query_one(MessageView).border_title = title
 
     async def reload_messages(self) -> None:
         if self.current_chat is None:
@@ -131,14 +171,39 @@ class MainScreen(Screen[None]):
             return
         compose = self.query_one("#compose", Input)
         compose.value = ""
+        reply_to = self.reply_to.id if self.reply_to is not None else None
         try:
-            await self.app.service.send_message(self.current_chat, text)
+            await self.app.service.send_message(
+                self.current_chat, text, reply_to=reply_to
+            )
         except Exception as exc:  # noqa: BLE001
             compose.value = text
             self.notify(describe_error(exc), severity="error", timeout=8)
             return
+        self.cancel_reply()
         await self.reload_messages()
         compose.focus()
+
+    # --------------------------------------------------------------- ответы
+
+    @on(MessageView.Replied)
+    async def start_reply(self, event: MessageView.Replied) -> None:
+        self.reply_to = event.message
+        who = event.message.sender or "сообщение"
+        preview = shorten(event.message.text, 40)
+        self.query_one("#reply-text", Static).update(
+            f"[dim]Ответ на {escape(who)}:[/dim] {escape(preview)}"
+        )
+        self.query_one("#reply-bar", Horizontal).display = True
+        self.query_one("#compose", Input).focus()
+
+    @on(Button.Pressed, "#reply-cancel")
+    async def cancel_reply_button(self, event: Button.Pressed) -> None:
+        self.cancel_reply()
+
+    def cancel_reply(self) -> None:
+        self.reply_to = None
+        self.query_one("#reply-bar", Horizontal).display = False
 
     # ---------------------------------------------------------- inline-кнопки
 
@@ -173,8 +238,24 @@ class MainScreen(Screen[None]):
         info = message.info
         if self.current_chat is not None and abs(info.chat_id) == abs(self.current_chat):
             await self.query_one(MessageView).append(info)
+            self.run_worker(self._update_status())
         else:
             self.notify(f"Новое сообщение от {info.sender or '…'}", timeout=4)
+
+    async def _on_read_update(self, chat_id: int, max_id: int) -> None:
+        self.post_message(ReadUpdate(chat_id, max_id))
+
+    async def on_read_update(self, message: ReadUpdate) -> None:
+        if self.current_chat is not None and abs(message.chat_id) == abs(self.current_chat):
+            self.query_one(MessageView).mark_read(message.max_id)
+            self.run_worker(self._update_status())
+
+    async def _on_status_update(self, chat_id: int) -> None:
+        self.post_message(StatusUpdate(chat_id))
+
+    async def on_status_update(self, message: StatusUpdate) -> None:
+        if self.current_chat is not None and abs(message.chat_id) == abs(self.current_chat):
+            self.run_worker(self._update_status())
 
     # ---------------------------------------------------------------- команды
 
@@ -188,4 +269,7 @@ class MainScreen(Screen[None]):
             self.notify(describe_error(exc), severity="error", timeout=8)
 
     def action_focus_chats(self) -> None:
+        if self.reply_to is not None:
+            self.cancel_reply()
+            return
         self.query_one("#chats", ListView).focus()

@@ -1,9 +1,11 @@
-"""Отображение сообщений и inline-кнопок ботов."""
+"""Отображение сообщений, ответов и inline-кнопок ботов."""
 
 from __future__ import annotations
 
 from rich.markup import escape
+from textual import events
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.message import Message
 from textual.widgets import Button, Static
 
 from ..telegram import MessageInfo
@@ -16,15 +18,43 @@ def shorten(text: str, limit: int = 30) -> str:
     return flat[: limit - 1] + "…"
 
 
+def read_mark(message: MessageInfo) -> str:
+    """Короткая отметка о судьбе отправленного сообщения."""
+    if not message.out:
+        return ""
+    if message.read is True:
+        return "✓✓ прочитано"
+    if message.read is False:
+        return "✓ доставлено"
+    return "✓ отправлено"
+
+
+class MessageBlock(Vertical):
+    """Одно сообщение целиком: текст, ответ-цитата и кнопки."""
+
+    def __init__(self, message: MessageInfo, *children, **kwargs: object) -> None:
+        super().__init__(*children, classes="block", **kwargs)
+        self.message = message
+
+
 class MessageView(VerticalScroll):
     """Прокручиваемый список сообщений текущего чата."""
 
+    class Replied(Message):
+        """Двойной клик по сообщению: начать ответ на него."""
+
+        def __init__(self, message: MessageInfo) -> None:
+            super().__init__()
+            self.message = message
+
     def __init__(self, **kwargs: object) -> None:
         super().__init__(id="messages", **kwargs)
+        self._rendered: dict[int, tuple[MessageInfo, Static]] = {}
 
     async def show(self, messages: list[MessageInfo]) -> None:
         await self.remove_children()
-        blocks: list[Vertical] = []
+        self._rendered.clear()
+        blocks: list[MessageBlock] = []
         for message in messages:
             blocks.append(self._block(message))
         if not blocks:
@@ -37,14 +67,31 @@ class MessageView(VerticalScroll):
         await self.mount(self._block(message))
         self.scroll_end(animate=False)
 
-    def _block(self, message: MessageInfo) -> Vertical:
-        header = f"[dim]{message.time}[/dim]"
-        if message.sender:
-            header = f"[dim]{message.time} · {escape(message.sender)}[/dim]"
+    def mark_read(self, max_id: int) -> None:
+        """Собеседник прочитал наши сообщения до max_id включительно."""
+        for message_id, (message, widget) in self._rendered.items():
+            if message.out and message.read is False and message_id <= max_id:
+                message.read = True
+                widget.update(self._render_message(message))
+
+    def on_click(self, event: events.Click) -> None:
+        """Двойной клик по сообщению — ответ на него."""
+        if event.chain != 2 or event.button != 1:
+            return
+        widget = event.widget
+        while widget is not None:
+            if isinstance(widget, Button):
+                return
+            if isinstance(widget, MessageBlock):
+                self.post_message(self.Replied(widget.message))
+                event.stop()
+                return
+            widget = widget.parent
+
+    def _block(self, message: MessageInfo) -> MessageBlock:
         css_class = "msg out" if message.out else "msg"
-        children: list[Static | Horizontal] = [
-            Static(f"{header}\n{escape(message.text)}", classes=css_class)
-        ]
+        content = Static(self._render_message(message), classes=css_class)
+        children: list[Static | Horizontal] = [content]
         for row_index, row in enumerate(message.buttons):
             buttons = [
                 Button(
@@ -55,4 +102,23 @@ class MessageView(VerticalScroll):
                 for col_index, label in enumerate(row)
             ]
             children.append(Horizontal(*buttons, classes="kb"))
-        return Vertical(*children, classes="block")
+        self._rendered[message.id] = (message, content)
+        return MessageBlock(message, *children)
+
+    def _render_message(self, message: MessageInfo) -> str:
+        parts = [self._header(message)]
+        if message.reply_to_id is not None:
+            preview = message.reply_preview or "сообщение"
+            parts.append(f"[dim]↳ {escape(shorten(preview, 60))}[/dim]")
+        parts.append(escape(message.text))
+        return "\n".join(parts)
+
+    @staticmethod
+    def _header(message: MessageInfo) -> str:
+        header = [message.time]
+        if message.sender:
+            header.append(escape(message.sender))
+        mark = read_mark(message)
+        if mark:
+            header.append(mark)
+        return "[dim]" + " · ".join(header) + "[/dim]"

@@ -111,9 +111,30 @@ Input {
     background: $surface;
 }
 
+#compose-area {
+    height: auto;
+    dock: bottom;
+}
+
 #compose {
     margin-top: 0;
-    dock: bottom;
+}
+
+#reply-bar {
+    height: auto;
+    display: none;
+    padding: 0 1;
+    background: $panel;
+}
+
+#reply-bar Static {
+    width: 1fr;
+    height: auto;
+}
+
+#reply-cancel {
+    height: 1;
+    min-width: 9;
 }
 
 /* ------------------------------------------------------ сообщения -------- */

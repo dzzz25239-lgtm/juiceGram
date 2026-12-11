@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import pytest
+from textual import events
 from textual.app import App, ComposeResult
+from textual.containers import Horizontal
 from textual.widgets import Button, Input, ListView, Static
 
 from juicegram.app import JuiceGramApp
 from juicegram.config import load_config
 from juicegram.telegram import MessageInfo
-from juicegram.ui.messages import MessageView
+from juicegram.ui.messages import MessageBlock, MessageView
 
 
 @pytest.fixture
@@ -128,3 +130,111 @@ async def test_message_view_shows_inline_buttons() -> None:
         await pilot.pause()
         buttons = app.screen.query(Button)
         assert [button.id for button in buttons] == ["cb_7_0_0", "cb_7_0_1"]
+
+
+@pytest.mark.asyncio
+async def test_message_view_marks_read() -> None:
+    app = MessagesApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        view = app.query_one(MessageView)
+        await view.show(
+            [
+                MessageInfo(
+                    id=3,
+                    chat_id=1,
+                    sender="Вы",
+                    text="Привет",
+                    time="10:00",
+                    out=True,
+                    read=False,
+                )
+            ]
+        )
+        await pilot.pause()
+        text = view.query_one(Static)
+        assert "доставлено" in str(text.render())
+
+        view.mark_read(3)
+        await pilot.pause()
+        assert "прочитано" in str(text.render())
+
+
+def _double_click(widget) -> events.Click:
+    return events.Click(
+        widget,
+        0,
+        0,
+        0,
+        0,
+        1,
+        False,
+        False,
+        False,
+        chain=2,
+    )
+
+
+@pytest.mark.asyncio
+async def test_double_click_starts_reply() -> None:
+    from textual import on
+
+    class Harness(App[None]):
+        def __init__(self) -> None:
+            super().__init__()
+            self.replied: list[MessageInfo] = []
+
+        def compose(self) -> ComposeResult:
+            yield MessageView()
+
+        @on(MessageView.Replied)
+        def collect(self, event: MessageView.Replied) -> None:
+            self.replied.append(event.message)
+
+    app = Harness()
+    async with app.run_test(size=(100, 30)) as pilot:
+        view = app.query_one(MessageView)
+        await view.show(
+            [
+                MessageInfo(
+                    id=5,
+                    chat_id=1,
+                    sender="Аня",
+                    text="Как дела?",
+                    time="10:00",
+                )
+            ]
+        )
+        await pilot.pause()
+
+        block = view.query_one(MessageBlock)
+        view.on_click(_double_click(block))
+        await pilot.pause()
+        assert [message.id for message in app.replied] == [5]
+
+
+@pytest.mark.asyncio
+async def test_reply_bar_shows_and_cancels(monkeypatch) -> None:
+    from juicegram.ui.main import MainScreen
+
+    monkeypatch.setattr(MainScreen, "init", lambda self: None)
+
+    app = MainHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.3)
+        screen = app.screen
+        info = MessageInfo(
+            id=9,
+            chat_id=1,
+            sender="Аня",
+            text="Как дела?",
+            time="10:00",
+        )
+
+        await screen.start_reply(MessageView.Replied(info))
+        assert screen.reply_to is info
+        assert screen.query_one("#reply-bar", Horizontal).display
+
+        screen.cancel_reply()
+        assert screen.reply_to is None
+        assert not screen.query_one("#reply-bar", Horizontal).display
+

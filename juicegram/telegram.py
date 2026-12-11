@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from telethon import TelegramClient, events
@@ -18,7 +19,14 @@ from telethon.errors import (
     PhoneCodeInvalidError,
     SessionPasswordNeededError,
 )
-from telethon.tl.types import User
+from telethon.tl.types import (
+    User,
+    UserStatusLastMonth,
+    UserStatusLastWeek,
+    UserStatusOffline,
+    UserStatusOnline,
+    UserStatusRecently,
+)
 
 from . import __version__
 from .config import Config, session_path
@@ -45,6 +53,10 @@ class MessageInfo:
     out: bool = False
     buttons: list[list[str]] = field(default_factory=list)
     has_media: bool = False
+    # None — статус прочтения в этом чате не показывается (группы, каналы).
+    read: bool | None = None
+    reply_to_id: int | None = None
+    reply_preview: str = ""
 
     @property
     def is_empty(self) -> bool:
@@ -57,6 +69,12 @@ class TelegramService:
         self.client: TelegramClient | None = None
         self._entities: dict[int, Any] = {}
         self._names: dict[int, str] = {}
+        # Максимальный id нашего сообщения, которое прочитал собеседник.
+        self._read_outbox: dict[int, int] = {}
+        # В каких чатах вообще можно показывать «прочитано» (личные переписки).
+        self._read_tracked: dict[int, bool] = {}
+        # Последний известный статус «в сети / был(а)» по каждому пользователю.
+        self._statuses: dict[int, Any] = {}
 
     # ------------------------------------------------------------------ вход
 
@@ -157,6 +175,12 @@ class TelegramService:
         chats: list[ChatInfo] = []
         for dialog in dialogs:
             self._entities[dialog.id] = dialog.entity
+            is_person = bool(dialog.is_user) and not getattr(dialog.entity, "is_self", False)
+            self._read_tracked[dialog.id] = is_person
+            if is_person:
+                self._read_outbox[dialog.id] = (
+                    getattr(dialog.dialog, "read_outbox_max_id", 0) or 0
+                )
             chats.append(
                 ChatInfo(
                     id=dialog.id,
@@ -170,13 +194,18 @@ class TelegramService:
         client = await self.connect()
         entity = await self._entity(chat_id)
         raw = await client.get_messages(entity, limit=limit)
-        messages = [await self.to_message_info(message) for message in reversed(raw)]
+        quotes = await self._reply_quotes(raw, entity)
+        messages = [
+            await self.to_message_info(message, quotes) for message in reversed(raw)
+        ]
         return [message for message in messages if not message.is_empty]
 
-    async def send_message(self, chat_id: int, text: str) -> None:
+    async def send_message(
+        self, chat_id: int, text: str, reply_to: int | None = None
+    ) -> None:
         client = await self.connect()
         entity = await self._entity(chat_id)
-        await client.send_message(entity, text, parse_mode=None)
+        await client.send_message(entity, text, parse_mode=None, reply_to=reply_to)
 
     async def click_button(self, chat_id: int, message_id: int, row: int, col: int) -> None:
         """Нажимает inline-кнопку бота (это и есть главная функция клиента)."""
@@ -193,13 +222,58 @@ class TelegramService:
             return
 
         async def handler(event: events.NewMessage.Event) -> None:
-            await callback(await self.to_message_info(event.message))
+            quotes: dict[int, str] = {}
+            if getattr(event.message, "reply_to_msg_id", None):
+                try:
+                    entity = await self._entity(event.message.chat_id)
+                    quotes = await self._reply_quotes([event.message], entity)
+                except Exception:  # noqa: BLE001 - цитата не критична
+                    quotes = {}
+            await callback(await self.to_message_info(event.message, quotes))
 
         self.client.add_event_handler(handler, events.NewMessage(incoming=True))
 
+    def listen_reads(
+        self, callback: Callable[[int, int], Awaitable[None]]
+    ) -> None:
+        """Сообщает, когда собеседник прочитал наши сообщения."""
+        if self.client is None:
+            return
+
+        async def handler(event: events.MessageRead.Event) -> None:
+            chat_id = event.chat_id
+            if chat_id is None or not event.max_id:
+                return
+            if event.max_id > self._read_outbox.get(chat_id, 0):
+                self._read_outbox[chat_id] = event.max_id
+            await callback(chat_id, event.max_id)
+
+        self.client.add_event_handler(handler, events.MessageRead)
+
+    def listen_statuses(self, callback: Callable[[int], Awaitable[None]]) -> None:
+        """Сообщает, когда у пользователя меняется статус «в сети / не в сети»."""
+        if self.client is None:
+            return
+
+        async def handler(event: events.UserUpdate.Event) -> None:
+            if event.status is None or event.user_id is None:
+                return
+            self._statuses[event.user_id] = event.status
+            await callback(event.user_id)
+
+        self.client.add_event_handler(handler, events.UserUpdate)
+
+    async def get_status(self, chat_id: int) -> str:
+        """Строка «в сети» / «был(а) в 13:57:07» для личной переписки."""
+        entity = await self._entity(chat_id)
+        status = self._statuses.get(chat_id) or getattr(entity, "status", None)
+        return describe_user_status(status)
+
     # --------------------------------------------------------------- конвертация
 
-    async def to_message_info(self, message: Any) -> MessageInfo:
+    async def to_message_info(
+        self, message: Any, quotes: dict[int, str] | None = None
+    ) -> MessageInfo:
         buttons = [
             [getattr(button, "text", "") or "…" for button in row]
             for row in (getattr(message, "buttons", None) or [])
@@ -208,15 +282,23 @@ class TelegramService:
         has_media = message.media is not None
         if has_media and not text:
             text = "[вложение]"
+        chat_id = message.chat_id or 0
+        reply_to = getattr(message, "reply_to_msg_id", None)
+        read: bool | None = None
+        if message.out and self._read_tracked.get(chat_id, False):
+            read = message.id <= self._read_outbox.get(chat_id, 0)
         return MessageInfo(
             id=message.id,
-            chat_id=message.chat_id or 0,
+            chat_id=chat_id,
             sender=await self._sender_name(message),
             text=text,
             time=message.date.astimezone().strftime("%H:%M"),
             out=bool(message.out),
             buttons=buttons,
             has_media=has_media,
+            read=read,
+            reply_to_id=reply_to,
+            reply_preview=(quotes or {}).get(reply_to, ""),
         )
 
     async def _sender_name(self, message: Any) -> str:
@@ -248,6 +330,32 @@ class TelegramService:
         self._names[user_id] = name
         return name
 
+    async def _reply_quotes(self, messages: list[Any], entity: Any) -> dict[int, str]:
+        """Короткие цитаты для сообщений-ответов: «Имя: текст»."""
+        ids = {
+            getattr(message, "reply_to_msg_id", None)
+            for message in messages
+        }
+        ids.discard(None)
+        if not ids:
+            return {}
+        try:
+            fetched = await self.client.get_messages(entity, ids=sorted(ids))
+        except Exception:  # noqa: BLE001 - цитата не критична
+            return {}
+        if not isinstance(fetched, list):
+            fetched = [fetched]
+        quotes: dict[int, str] = {}
+        for quoted in fetched:
+            if quoted is None:
+                continue
+            text = " ".join((quoted.text or "").split())
+            if not text and quoted.media is not None:
+                text = "[вложение]"
+            sender = await self._sender_name(quoted)
+            quotes[quoted.id] = f"{sender}: {text}" if sender else text
+        return quotes
+
     async def _entity(self, chat_id: int) -> Any:
         entity = self._entities.get(chat_id)
         if entity is None:
@@ -255,6 +363,28 @@ class TelegramService:
             entity = await client.get_entity(chat_id)
             self._entities[chat_id] = entity
         return entity
+
+
+def describe_user_status(status: Any) -> str:
+    """Человеческая строка о том, когда человек был в сети."""
+    if isinstance(status, UserStatusOnline):
+        return "в сети"
+    if isinstance(status, UserStatusRecently):
+        return "был(а) недавно"
+    if isinstance(status, UserStatusLastWeek):
+        return "был(а) на этой неделе"
+    if isinstance(status, UserStatusLastMonth):
+        return "был(а) в этом месяце"
+    if isinstance(status, UserStatusOffline) and status.was_online is not None:
+        when = status.was_online.astimezone()
+        now = datetime.now().astimezone()
+        clock = when.strftime("%H:%M:%S")
+        if when.date() == now.date():
+            return f"был(а) в {clock}"
+        if when.date() == (now - timedelta(days=1)).date():
+            return f"был(а) вчера в {clock}"
+        return f"был(а) {when.strftime('%d.%m.%Y')} в {clock}"
+    return ""
 
 
 def describe_error(error: BaseException) -> str:
