@@ -14,6 +14,7 @@ from textual.app import App
 from . import __version__
 from .config import load_config
 from .logs import log, log_path, setup_logging
+from .media import prune_media_cache
 from .telegram import TelegramService
 from .ui import LoginScreen, MainScreen, QrScreen, SetupScreen
 
@@ -159,6 +160,7 @@ def main() -> None:
         return
 
     setup_logging()
+    prune_media_cache()
     size = shutil.get_terminal_size(fallback=(80, 24))
     log.info(
         "=== juiceGram %s: запуск, Python %s, %s, терминал %dx%d ===",

@@ -31,6 +31,21 @@ def config_path() -> Path:
     return config_dir() / "config.toml"
 
 
+def cache_dir() -> Path:
+    """Каталог для временных файлов: превью картинок и скачанных вложений."""
+    override = os.environ.get("JUICEGRAM_CACHE_DIR")
+    if override:
+        return Path(override).expanduser()
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
+    return base / APP_NAME
+
+
+def media_cache_dir() -> Path:
+    """Сюда складываются картинки из переписки, чтобы не качать их повторно."""
+    return cache_dir() / "media"
+
+
 def session_path() -> Path:
     """Файл сессии Telethon (сюда сохраняется авторизация)."""
     return config_dir() / "session"

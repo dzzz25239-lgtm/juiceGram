@@ -116,8 +116,37 @@ Input {
     dock: bottom;
 }
 
+#compose-row {
+    height: auto;
+}
+
 #compose {
+    width: 1fr;
     margin-top: 0;
+    margin-bottom: 0;
+}
+
+.compose-btn {
+    height: 3;
+    min-width: 5;
+    margin-left: 1;
+}
+
+#attach-bar {
+    height: auto;
+    display: none;
+    padding: 0 1;
+    background: $panel;
+}
+
+#attach-bar Static {
+    width: 1fr;
+    height: auto;
+}
+
+#attach-cancel {
+    height: 1;
+    min-width: 5;
 }
 
 #reply-bar {
@@ -152,6 +181,103 @@ Input {
 
 .msg.out {
     background: $boost;
+}
+
+.msg-head {
+    height: auto;
+}
+
+.msg-media {
+    height: auto;
+}
+
+.msg-text {
+    height: auto;
+}
+
+.picture {
+    height: auto;
+    margin: 0;
+    padding: 0;
+}
+
+.picture:focus {
+    background-tint: $foreground 10%;
+}
+
+/* ------------------------------------------------ окно выбора файла ----- */
+
+#picker {
+    width: 90%;
+    max-width: 82;
+    height: 1fr;
+    max-height: 90%;
+    margin: 1 2;
+    padding: 1 2;
+    border: round $primary;
+    background: $surface;
+}
+
+#picker-path-row {
+    height: auto;
+}
+
+#picker-dir {
+    height: 1;
+    text-overflow: ellipsis;
+}
+
+#picker-path {
+    width: 1fr;
+    margin-bottom: 0;
+}
+
+#picker-list {
+    height: 1fr;
+    border: round $primary;
+    background: $panel;
+}
+
+#picker-list ListItem {
+    padding: 0 1;
+}
+
+/* ----------------------------------------------- окно просмотра фото --- */
+
+ImageViewer {
+    background: $background;
+}
+
+#viewer {
+    width: 100%;
+    height: 100%;
+    padding: 0 1;
+}
+
+#viewer-head {
+    height: auto;
+}
+
+#viewer-title {
+    width: 1fr;
+    height: auto;
+    content-align: left middle;
+}
+
+#viewer-close {
+    height: 3;
+    min-width: 10;
+}
+
+#viewer-status {
+    height: 1;
+    color: $text-muted;
+}
+
+#viewer-picture {
+    width: 1fr;
+    height: 1fr;
+    background: $surface;
 }
 
 .kb {

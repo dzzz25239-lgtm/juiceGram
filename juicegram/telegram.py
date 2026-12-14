@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from telethon import TelegramClient, events
@@ -23,6 +24,8 @@ from telethon.errors import (
     SessionPasswordNeededError,
 )
 from telethon.tl.types import (
+    MessageMediaDocument,
+    MessageMediaPhoto,
     User,
     UserStatusLastMonth,
     UserStatusLastWeek,
@@ -32,13 +35,18 @@ from telethon.tl.types import (
 )
 
 from . import __version__
-from .config import Config, session_path
+from .config import Config, media_cache_dir, session_path
 from .logs import log
 
 # Сколько ждём ответа Telegram, чтобы интерфейс не замирал навсегда.
 CONNECT_TIMEOUT = 45.0
 REQUEST_TIMEOUT = 30.0
 CLOSE_TIMEOUT = 10.0
+MEDIA_TIMEOUT = 120.0
+# Отправка большого файла может идти долго: не обрываем её через полминуты.
+SEND_FILE_TIMEOUT = 30 * 60.0
+# Одновременно качаем не больше трёх картинок, чтобы не забить канал.
+MEDIA_DOWNLOADS = 3
 
 
 @asynccontextmanager
@@ -83,6 +91,11 @@ class MessageInfo:
     out: bool = False
     buttons: list[list[str]] = field(default_factory=list)
     has_media: bool = False
+    # Вид вложения: photo, file, video, audio, voice, sticker, gif или other.
+    media_kind: str = ""
+    media_name: str = ""
+    media_size: int = 0
+    media_mime: str = ""
     # None — статус прочтения в этом чате не показывается (группы, каналы).
     read: bool | None = None
     reply_to_id: int | None = None
@@ -90,7 +103,38 @@ class MessageInfo:
 
     @property
     def is_empty(self) -> bool:
-        return not self.text and not self.buttons and not self.has_media
+        return not self.text and not self.buttons and not self.media_kind
+
+
+def detect_media(message: Any) -> tuple[str, str, int, str]:
+    """Возвращает вид, имя, размер и тип вложения у сообщения Telethon."""
+    media = getattr(message, "media", None)
+    if isinstance(media, MessageMediaPhoto):
+        kind = "photo"
+    elif isinstance(media, MessageMediaDocument):
+        if getattr(message, "sticker", None):
+            kind = "sticker"
+        elif getattr(message, "gif", None):
+            kind = "gif"
+        elif getattr(message, "video_note", None) or getattr(message, "video", None):
+            kind = "video"
+        elif getattr(message, "voice", None):
+            kind = "voice"
+        elif getattr(message, "audio", None):
+            kind = "audio"
+        else:
+            kind = "file"
+    elif media is not None:
+        # Опросы, контакты, геометки и прочее: показываем хотя бы пометку.
+        kind = "other"
+    else:
+        return "", "", 0, ""
+
+    file = getattr(message, "file", None)
+    name = str(getattr(file, "name", "") or "")
+    size = int(getattr(file, "size", 0) or 0)
+    mime = str(getattr(file, "mime_type", "") or "")
+    return kind, name, size, mime
 
 
 class TelegramService:
@@ -105,6 +149,7 @@ class TelegramService:
         self._read_tracked: dict[int, bool] = {}
         # Последний известный статус «в сети / был(а)» по каждому пользователю.
         self._statuses: dict[int, Any] = {}
+        self._media_semaphore = asyncio.Semaphore(MEDIA_DOWNLOADS)
 
     # ------------------------------------------------------------------ вход
 
@@ -271,6 +316,113 @@ class TelegramService:
                 REQUEST_TIMEOUT,
             )
 
+    async def send_file(
+        self,
+        chat_id: int,
+        path: Path,
+        caption: str = "",
+        reply_to: int | None = None,
+        progress: Callable[[int, int], Awaitable[None]] | None = None,
+    ) -> None:
+        """Отправляет файл или картинку, при необходимости с подписью."""
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            raise RuntimeError("Файл не найден или недоступен") from exc
+        async with trace(f"отправка файла в чат {chat_id} ({size} байт)"):
+            client = await self.connect()
+            entity = await self._entity(chat_id)
+            await asyncio.wait_for(
+                client.send_file(
+                    entity,
+                    str(path),
+                    caption=caption or None,
+                    parse_mode=None,
+                    reply_to=reply_to,
+                    progress_callback=progress,
+                ),
+                SEND_FILE_TIMEOUT,
+            )
+
+    async def download_media(
+        self, chat_id: int, message_id: int, *, full: bool = False
+    ) -> Path | None:
+        """Скачивает вложение сообщения в кэш и возвращает путь к файлу.
+
+        `full=False` просит уменьшенное превью (его достаточно для показа
+        блоками), `full=True` — исходный файл для увеличения картинки.
+        """
+        async with self._media_semaphore:
+            client = await self.connect()
+            entity = await self._entity(chat_id)
+            async with trace(f"поиск вложения сообщения {message_id}"):
+                message = await asyncio.wait_for(
+                    client.get_messages(entity, ids=message_id), REQUEST_TIMEOUT
+                )
+            if message is None or getattr(message, "media", None) is None:
+                return None
+            kind, name, size, _mime = detect_media(message)
+            if not kind or kind == "other":
+                return None
+
+            suffix = ".jpg"
+            if full:
+                original = Path(name or "").suffix
+                if original and original[1:].isalnum() and len(original) <= 8:
+                    suffix = original.lower()
+                elif kind == "photo":
+                    suffix = ".jpg"
+                else:
+                    suffix = ".bin"
+
+            directory = media_cache_dir()
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                return None
+            target = directory / (
+                f"{abs(chat_id)}_{message_id}_{'full' if full else 'thumb'}{suffix}"
+            )
+            try:
+                if target.is_file() and target.stat().st_size > 0:
+                    return target
+            except OSError:
+                pass
+
+            log.debug(
+                "скачиваю вложение %s (%s, %d байт)",
+                message_id,
+                "полное" if full else "превью",
+                size,
+            )
+            try:
+                async with trace(
+                    f"скачивание вложения {message_id} ({'полное' if full else 'превью'})"
+                ):
+                    result = await asyncio.wait_for(
+                        client.download_media(
+                            message,
+                            file=str(target),
+                            thumb=None if full else -1,
+                        ),
+                        MEDIA_TIMEOUT,
+                    )
+            except Exception:
+                try:
+                    if target.is_file() and target.stat().st_size == 0:
+                        target.unlink()
+                except OSError:
+                    pass
+                raise
+            if not result:
+                try:
+                    if target.is_file() and target.stat().st_size == 0:
+                        target.unlink()
+                except OSError:
+                    pass
+                return None
+            return Path(result)
+
     async def click_button(self, chat_id: int, message_id: int, row: int, col: int) -> None:
         """Нажимает inline-кнопку бота (это и есть главная функция клиента)."""
         async with trace(
@@ -357,9 +509,7 @@ class TelegramService:
             for row in (getattr(message, "buttons", None) or [])
         ]
         text = message.text or ""
-        has_media = message.media is not None
-        if has_media and not text:
-            text = "[вложение]"
+        kind, media_name, media_size, media_mime = detect_media(message)
         chat_id = message.chat_id or 0
         reply_to = getattr(message, "reply_to_msg_id", None)
         read: bool | None = None
@@ -373,7 +523,11 @@ class TelegramService:
             time=message.date.astimezone().strftime("%H:%M"),
             out=bool(message.out),
             buttons=buttons,
-            has_media=has_media,
+            has_media=bool(kind),
+            media_kind=kind,
+            media_name=media_name,
+            media_size=media_size,
+            media_mime=media_mime,
             read=read,
             reply_to_id=reply_to,
             reply_preview=(quotes or {}).get(reply_to, ""),

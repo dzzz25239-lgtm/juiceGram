@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from rich.markup import escape
 from textual import events
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalGroup, VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Static
 
 from ..logs import log
+from ..media import is_image, media_label
 from ..telegram import MessageInfo
+from .picture import PicturePreview
 
 
 def shorten(text: str, limit: int = 30) -> str:
@@ -73,11 +75,11 @@ class MessageView(VerticalScroll):
         for message_id, (message, widget) in self._rendered.items():
             if message.out and message.read is False and message_id <= max_id:
                 message.read = True
-                widget.update(self._render_message(message))
+                widget.update(self._render_header(message))
 
     def on_click(self, event: events.Click) -> None:
         """Двойной клик по сообщению — ответ на него."""
-        if event.chain != 2 or event.button != 1:
+        if event.button != 1 or event.chain != 2:
             return
         widget = event.widget
         while widget is not None:
@@ -92,8 +94,27 @@ class MessageView(VerticalScroll):
 
     def _block(self, message: MessageInfo) -> MessageBlock:
         css_class = "msg out" if message.out else "msg"
-        content = Static(self._render_message(message), classes=css_class)
-        children: list[Static | Horizontal] = [content]
+        header = Static(self._render_header(message), classes="msg-head")
+        children: list[Static | PicturePreview] = [header]
+        if is_image(message.media_kind, message.media_name, message.media_mime):
+            children.append(PicturePreview(message))
+        elif message.media_kind:
+            children.append(
+                Static(
+                    escape(
+                        media_label(
+                            message.media_kind,
+                            message.media_name,
+                            message.media_size,
+                        )
+                    ),
+                    classes="msg-media",
+                )
+            )
+        if message.text:
+            children.append(Static(escape(message.text), classes="msg-text"))
+        content = VerticalGroup(*children, classes=css_class)
+        rows: list[Horizontal] = []
         for row_index, row in enumerate(message.buttons):
             buttons = [
                 Button(
@@ -103,16 +124,15 @@ class MessageView(VerticalScroll):
                 )
                 for col_index, label in enumerate(row)
             ]
-            children.append(Horizontal(*buttons, classes="kb"))
-        self._rendered[message.id] = (message, content)
-        return MessageBlock(message, *children)
+            rows.append(Horizontal(*buttons, classes="kb"))
+        self._rendered[message.id] = (message, header)
+        return MessageBlock(message, content, *rows)
 
-    def _render_message(self, message: MessageInfo) -> str:
+    def _render_header(self, message: MessageInfo) -> str:
         parts = [self._header(message)]
         if message.reply_to_id is not None:
             preview = message.reply_preview or "сообщение"
             parts.append(f"[dim]↳ {escape(shorten(preview, 60))}[/dim]")
-        parts.append(escape(message.text))
         return "\n".join(parts)
 
     @staticmethod
