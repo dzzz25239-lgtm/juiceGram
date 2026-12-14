@@ -11,6 +11,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
+from ..logs import log
 from ..telegram import describe_error
 
 
@@ -85,6 +86,7 @@ class QrScreen(Screen[None]):
 
     @work(exclusive=True, group="qr-login")
     async def start(self) -> None:
+        log.info("QR-вход: запрашиваю код")
         service = self.app.service
         try:
             self.set_status("Подключаюсь к Telegram…")
@@ -94,9 +96,11 @@ class QrScreen(Screen[None]):
             self.set_status("Запрашиваю QR-код у Telegram…")
             self._qr = await service.qr_login()
         except Exception as exc:  # noqa: BLE001
+            log.warning("QR-вход: ошибка %s", type(exc).__name__)
             self.set_error(describe_error(exc))
             return
 
+        log.info("QR-вход: код получен, жду сканирования")
         await self._cycle()
 
     async def _cycle(self) -> None:
@@ -106,19 +110,25 @@ class QrScreen(Screen[None]):
             try:
                 result = await service.wait_qr(self._qr)
             except Exception as exc:  # noqa: BLE001
+                log.warning("QR-вход: ожидание прервано (%s)", type(exc).__name__)
                 self.set_error(describe_error(exc))
                 return
             if not self.is_attached:
+                log.debug("QR-вход: экран закрыт, ожидание прекращено")
                 return
             if result == "ok":
+                log.info("QR-вход: код отсканирован")
                 self.app.show_main()
                 return
             if result == "password":
+                log.info("QR-вход: нужен пароль 2FA")
                 self.ask_password()
                 return
+            log.debug("QR-вход: код устарел, обновляю")
             try:
                 await service.recreate_qr(self._qr)
             except Exception as exc:  # noqa: BLE001
+                log.warning("QR-вход: не удалось обновить код (%s)", type(exc).__name__)
                 self.set_error(describe_error(exc))
                 return
             self.update_code()

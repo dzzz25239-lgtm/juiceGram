@@ -6,7 +6,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -31,11 +33,33 @@ from telethon.tl.types import (
 
 from . import __version__
 from .config import Config, session_path
+from .logs import log
 
 # Сколько ждём ответа Telegram, чтобы интерфейс не замирал навсегда.
 CONNECT_TIMEOUT = 45.0
 REQUEST_TIMEOUT = 30.0
 CLOSE_TIMEOUT = 10.0
+
+
+@asynccontextmanager
+async def trace(what: str) -> AsyncIterator[None]:
+    """Пишет в лог начало и конец операции вместе с её длительностью."""
+    started = time.monotonic()
+    log.debug("%s: начало", what)
+    try:
+        yield
+    except asyncio.CancelledError:
+        log.debug("%s: отменено через %.0f мс", what, _ms(started))
+        raise
+    except Exception as exc:
+        log.warning("%s: ошибка %s через %.0f мс", what, type(exc).__name__, _ms(started))
+        raise
+    else:
+        log.debug("%s: готово за %.0f мс", what, _ms(started))
+
+
+def _ms(started: float) -> float:
+    return (time.monotonic() - started) * 1000
 
 
 @dataclass
@@ -88,7 +112,9 @@ class TelegramService:
         """Создаёт клиент Telethon (один раз) и подключается к Telegram."""
         if self.client is not None:
             if not self.client.is_connected():
-                await asyncio.wait_for(self.client.connect(), CONNECT_TIMEOUT)
+                log.info("соединение с Telegram потеряно, переподключаюсь")
+                async with trace("переподключение"):
+                    await asyncio.wait_for(self.client.connect(), CONNECT_TIMEOUT)
             return self.client
 
         if not self.config.is_complete():
@@ -96,8 +122,10 @@ class TelegramService:
 
         session_path().parent.mkdir(parents=True, exist_ok=True)
         self.client = self._make_client()
-        await asyncio.wait_for(self.client.connect(), CONNECT_TIMEOUT)
+        async with trace("подключение к Telegram"):
+            await asyncio.wait_for(self.client.connect(), CONNECT_TIMEOUT)
         self._protect_session_file()
+        log.info("подключение к Telegram установлено")
         return self.client
 
     def _make_client(self) -> TelegramClient:
@@ -123,60 +151,70 @@ class TelegramService:
 
     async def is_authorized(self) -> bool:
         client = await self.connect()
-        return bool(
-            await asyncio.wait_for(client.is_user_authorized(), REQUEST_TIMEOUT)
-        )
+        async with trace("проверка входа"):
+            result = bool(
+                await asyncio.wait_for(client.is_user_authorized(), REQUEST_TIMEOUT)
+            )
+        log.info("вход в аккаунт: %s", "да" if result else "нет")
+        return result
 
     async def request_code(self) -> None:
         """Просит Telegram прислать код подтверждения на телефон."""
         client = await self.connect()
-        await asyncio.wait_for(
-            client.send_code_request(self.config.phone), REQUEST_TIMEOUT
-        )
+        async with trace("запрос кода"):
+            await asyncio.wait_for(
+                client.send_code_request(self.config.phone), REQUEST_TIMEOUT
+            )
 
     async def sign_in_code(self, code: str) -> bool:
         """Вход по коду. True — вошли, False — нужен пароль 2FA."""
         client = await self.connect()
-        try:
-            await asyncio.wait_for(
-                client.sign_in(phone=self.config.phone, code=code.strip()),
-                REQUEST_TIMEOUT,
-            )
-            return True
-        except SessionPasswordNeededError:
-            return False
+        async with trace("вход по коду"):
+            try:
+                await asyncio.wait_for(
+                    client.sign_in(phone=self.config.phone, code=code.strip()),
+                    REQUEST_TIMEOUT,
+                )
+                return True
+            except SessionPasswordNeededError:
+                return False
 
     async def sign_in_password(self, password: str) -> None:
         client = await self.connect()
-        await asyncio.wait_for(client.sign_in(password=password), REQUEST_TIMEOUT)
+        async with trace("вход по паролю 2FA"):
+            await asyncio.wait_for(client.sign_in(password=password), REQUEST_TIMEOUT)
 
     # ------------------------------------------------------------ вход по QR
 
     async def qr_login(self) -> Any:
         """Создаёт новый QR-код для входа (Telethon QRLogin)."""
         client = await self.connect()
-        return await asyncio.wait_for(client.qr_login(), REQUEST_TIMEOUT)
+        async with trace("получение QR-кода"):
+            return await asyncio.wait_for(client.qr_login(), REQUEST_TIMEOUT)
 
     def qr_url(self, qr: Any) -> str:
         return getattr(qr, "url", "") or ""
 
     async def wait_qr(self, qr: Any, timeout: float | None = None) -> str:
         """Ждёт сканирования: "ok", "timeout" (код устарел) или "password" (2FA)."""
-        try:
-            await qr.wait(timeout=timeout)
-            return "ok"
-        except TimeoutError:
-            return "timeout"
-        except SessionPasswordNeededError:
-            return "password"
+        async with trace("ожидание сканирования QR"):
+            try:
+                await qr.wait(timeout=timeout)
+                return "ok"
+            except TimeoutError:
+                return "timeout"
+            except SessionPasswordNeededError:
+                return "password"
 
     async def recreate_qr(self, qr: Any) -> None:
-        await asyncio.wait_for(qr.recreate(), REQUEST_TIMEOUT)
+        async with trace("обновление QR-кода"):
+            await asyncio.wait_for(qr.recreate(), REQUEST_TIMEOUT)
 
     async def close(self) -> None:
         if self.client is not None:
             try:
-                await asyncio.wait_for(self.client.disconnect(), CLOSE_TIMEOUT)
+                async with trace("отключение от Telegram"):
+                    await asyncio.wait_for(self.client.disconnect(), CLOSE_TIMEOUT)
             finally:
                 self.client = None
 
@@ -184,9 +222,10 @@ class TelegramService:
 
     async def get_chats(self, limit: int = 100) -> list[ChatInfo]:
         client = await self.connect()
-        dialogs = await asyncio.wait_for(
-            client.get_dialogs(limit=limit), REQUEST_TIMEOUT
-        )
+        async with trace(f"список чатов (лимит {limit})"):
+            dialogs = await asyncio.wait_for(
+                client.get_dialogs(limit=limit), REQUEST_TIMEOUT
+            )
         chats: list[ChatInfo] = []
         for dialog in dialogs:
             self._entities[dialog.id] = dialog.entity
@@ -203,40 +242,48 @@ class TelegramService:
                     unread=getattr(dialog, "unread_count", 0) or 0,
                 )
             )
+        log.info("получено чатов: %d", len(chats))
         return chats
 
     async def get_messages(self, chat_id: int, limit: int = 50) -> list[MessageInfo]:
-        client = await self.connect()
-        entity = await self._entity(chat_id)
-        raw = await asyncio.wait_for(
-            client.get_messages(entity, limit=limit), REQUEST_TIMEOUT
-        )
-        quotes = await self._reply_quotes(raw, entity)
-        messages = [
-            await self.to_message_info(message, quotes) for message in reversed(raw)
-        ]
-        return [message for message in messages if not message.is_empty]
+        async with trace(f"сообщения чата {chat_id} (лимит {limit})"):
+            client = await self.connect()
+            entity = await self._entity(chat_id)
+            raw = await asyncio.wait_for(
+                client.get_messages(entity, limit=limit), REQUEST_TIMEOUT
+            )
+            quotes = await self._reply_quotes(raw, entity)
+            messages = [
+                await self.to_message_info(message, quotes) for message in reversed(raw)
+            ]
+            result = [message for message in messages if not message.is_empty]
+        log.debug("чат %s: показано сообщений %d", chat_id, len(result))
+        return result
 
     async def send_message(
         self, chat_id: int, text: str, reply_to: int | None = None
     ) -> None:
-        client = await self.connect()
-        entity = await self._entity(chat_id)
-        await asyncio.wait_for(
-            client.send_message(entity, text, parse_mode=None, reply_to=reply_to),
-            REQUEST_TIMEOUT,
-        )
+        async with trace(f"отправка сообщения в чат {chat_id} ({len(text)} симв.)"):
+            client = await self.connect()
+            entity = await self._entity(chat_id)
+            await asyncio.wait_for(
+                client.send_message(entity, text, parse_mode=None, reply_to=reply_to),
+                REQUEST_TIMEOUT,
+            )
 
     async def click_button(self, chat_id: int, message_id: int, row: int, col: int) -> None:
         """Нажимает inline-кнопку бота (это и есть главная функция клиента)."""
-        client = await self.connect()
-        entity = await self._entity(chat_id)
-        message = await asyncio.wait_for(
-            client.get_messages(entity, ids=message_id), REQUEST_TIMEOUT
-        )
-        if message is None:
-            raise RuntimeError("Сообщение с этой кнопкой уже не найдено")
-        await asyncio.wait_for(message.click(row, col), REQUEST_TIMEOUT)
+        async with trace(
+            f"нажатие кнопки {row}:{col} в чате {chat_id}, сообщение {message_id}"
+        ):
+            client = await self.connect()
+            entity = await self._entity(chat_id)
+            message = await asyncio.wait_for(
+                client.get_messages(entity, ids=message_id), REQUEST_TIMEOUT
+            )
+            if message is None:
+                raise RuntimeError("Сообщение с этой кнопкой уже не найдено")
+            await asyncio.wait_for(message.click(row, col), REQUEST_TIMEOUT)
 
     def listen(self, callback: Callable[[MessageInfo], Awaitable[None]]) -> None:
         """Подписывается на новые входящие сообщения."""
@@ -244,6 +291,11 @@ class TelegramService:
             return
 
         async def handler(event: events.NewMessage.Event) -> None:
+            log.debug(
+                "новое сообщение chat=%s id=%s",
+                getattr(event.message, "chat_id", None),
+                getattr(event.message, "id", None),
+            )
             quotes: dict[int, str] = {}
             if getattr(event.message, "reply_to_msg_id", None):
                 try:
@@ -266,6 +318,7 @@ class TelegramService:
             chat_id = event.chat_id
             if chat_id is None or not event.max_id:
                 return
+            log.debug("прочитано chat=%s max_id=%s", chat_id, event.max_id)
             if event.max_id > self._read_outbox.get(chat_id, 0):
                 self._read_outbox[chat_id] = event.max_id
             await callback(chat_id, event.max_id)
@@ -280,6 +333,7 @@ class TelegramService:
         async def handler(event: events.UserUpdate.Event) -> None:
             if event.status is None or event.user_id is None:
                 return
+            log.debug("статус user=%s %s", event.user_id, type(event.status).__name__)
             self._statuses[event.user_id] = event.status
             await callback(event.user_id)
 
@@ -287,9 +341,11 @@ class TelegramService:
 
     async def get_status(self, chat_id: int) -> str:
         """Строка «в сети» / «был(а) в 13:57:07» для личной переписки."""
-        entity = await self._entity(chat_id)
-        status = self._statuses.get(chat_id) or getattr(entity, "status", None)
-        return describe_user_status(status)
+        async with trace(f"статус чата {chat_id}"):
+            entity = await self._entity(chat_id)
+            status = self._statuses.get(chat_id) or getattr(entity, "status", None)
+            result = describe_user_status(status)
+        return result
 
     # --------------------------------------------------------------- конвертация
 
@@ -335,9 +391,10 @@ class TelegramService:
         sender = getattr(message, "sender", None)
         if sender is None:
             try:
-                sender = await asyncio.wait_for(
-                    self.client.get_entity(user_id), REQUEST_TIMEOUT
-                )
+                async with trace(f"имя отправителя {user_id}"):
+                    sender = await asyncio.wait_for(
+                        self.client.get_entity(user_id), REQUEST_TIMEOUT
+                    )
             except Exception:  # noqa: BLE001 - имя не критично
                 sender = None
 
@@ -364,9 +421,10 @@ class TelegramService:
         if not ids:
             return {}
         try:
-            fetched = await asyncio.wait_for(
-                self.client.get_messages(entity, ids=sorted(ids)), REQUEST_TIMEOUT
-            )
+            async with trace(f"цитаты на {len(ids)} сообщ."):
+                fetched = await asyncio.wait_for(
+                    self.client.get_messages(entity, ids=sorted(ids)), REQUEST_TIMEOUT
+                )
         except Exception:  # noqa: BLE001 - цитата не критична
             return {}
         if not isinstance(fetched, list):
@@ -386,9 +444,10 @@ class TelegramService:
         entity = self._entities.get(chat_id)
         if entity is None:
             client = await self.connect()
-            entity = await asyncio.wait_for(
-                client.get_entity(chat_id), REQUEST_TIMEOUT
-            )
+            async with trace(f"загрузка чата {chat_id}"):
+                entity = await asyncio.wait_for(
+                    client.get_entity(chat_id), REQUEST_TIMEOUT
+                )
             self._entities[chat_id] = entity
         return entity
 

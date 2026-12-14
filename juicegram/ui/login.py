@@ -8,6 +8,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, Input, Label, Static
 
+from ..logs import log
 from ..telegram import describe_error
 
 
@@ -29,6 +30,7 @@ class LoginScreen(Screen[None]):
         yield Footer()
 
     def on_mount(self) -> None:
+        log.info("экран входа по коду")
         self.resume_session()
 
     @work(exclusive=True)

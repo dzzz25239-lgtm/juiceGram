@@ -8,6 +8,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Static
 
+from ..logs import log
 from ..telegram import MessageInfo
 
 
@@ -81,6 +82,7 @@ class MessageView(VerticalScroll):
         widget = event.widget
         while widget is not None:
             if isinstance(widget, Button):
+                log.debug("двойной клик по кнопке — это обычное нажатие")
                 return
             if isinstance(widget, MessageBlock):
                 self.post_message(self.Replied(widget.message))

@@ -14,15 +14,6 @@ from juicegram.telegram import MessageInfo
 from juicegram.ui.messages import MessageBlock, MessageView
 
 
-@pytest.fixture
-def config_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("JUICEGRAM_CONFIG_DIR", str(tmp_path))
-    monkeypatch.delenv("TELEGRAM_API_ID", raising=False)
-    monkeypatch.delenv("TELEGRAM_API_HASH", raising=False)
-    monkeypatch.delenv("TELEGRAM_PHONE", raising=False)
-    return tmp_path
-
-
 async def wait_for_screen(pilot) -> None:
     """Textual переключает экраны с небольшой задержкой — даём ей пройти."""
     await pilot.pause(0.3)
@@ -275,3 +266,45 @@ async def test_chat_selection_does_not_block_ui(monkeypatch) -> None:
         assert started == [1]
 
 
+@pytest.mark.asyncio
+async def test_telegram_events_do_not_crash_screen(monkeypatch) -> None:
+    """События Telegram не должны ронять экран.
+
+    Раньше методы-передатчики назывались `_on_read_update` и `_on_status_update`.
+    Textual считал их своими обработчиками, вызывал с объектом сообщения и падал
+    с TypeError — интерфейс после этого переставал работать.
+    """
+    from juicegram.ui.main import IncomingMessage, MainScreen, ReadUpdate, StatusUpdate
+
+    monkeypatch.setattr(MainScreen, "init", lambda self: None)
+
+    app = MainHarness()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.3)
+        screen = app.screen
+        screen.current_chat = 1
+        view = screen.query_one(MessageView)
+        await view.show(
+            [
+                MessageInfo(
+                    id=1,
+                    chat_id=1,
+                    sender="Вы",
+                    text="Привет",
+                    time="10:00",
+                    out=True,
+                    read=False,
+                )
+            ]
+        )
+        await pilot.pause()
+
+        screen.post_message(IncomingMessage(
+            MessageInfo(id=2, chat_id=1, sender="Аня", text="Ответ", time="10:01")
+        ))
+        screen.post_message(ReadUpdate(1, 1))
+        screen.post_message(StatusUpdate(1))
+        await pilot.pause(0.3)
+
+        assert app.return_code is None
+        assert "прочитано" in str(view.query_one(Static).render())
